@@ -2709,6 +2709,9 @@
           </div></article>`;
       }).join("");
       container.innerHTML = `<div class="fw-home">
+        <section id="fwJourneys"><div class="fw-section-head"><div><div class="fw-eyebrow">Your travel collection</div><h2>Journeys in progress</h2></div><span class="fw-trip-status">${state.trips.length} saved ${state.trips.length === 1 ? "journey" : "journeys"}</span></div>
+          ${cards ? `<div class="fw-trip-grid">${cards}</div>` : `<div class="fw-empty">Your travel collection is ready for its first journey.</div>`}
+        </section>
         <section class="fw-home-hero"><div><div class="fw-eyebrow">Your world, well explored</div>
           <h1 class="fw-home-title">Make room for<br><em>the journey.</em></h1>
           <p class="fw-home-copy">Thoughtful travel planning, beautiful itineraries, and all the little details that turn a trip into a story worth remembering.</p>
@@ -2717,9 +2720,6 @@
           ${isKyushuTrip(active) ? '<div class="fw-wallpaper-grid">' + wallpaperTiles(active) + '</div>' : ""}
           <div class="fw-home-photo-count">FEATURED JOURNEY</div><div class="fw-home-photo-note"><small>${escapeHtml(active.dates || "Your travel collection")}</small><strong>${escapeHtml(active.title || "Your next journey")}</strong></div>
         </div></section>
-        <section id="fwJourneys"><div class="fw-section-head"><div><div class="fw-eyebrow">Your travel collection</div><h2>Journeys in progress</h2></div><span class="fw-trip-status">${state.trips.length} saved ${state.trips.length === 1 ? "journey" : "journeys"}</span></div>
-          ${cards ? `<div class="fw-trip-grid">${cards}</div>` : `<div class="fw-empty">Your travel collection is ready for its first journey.</div>`}
-        </section>
         <section class="fw-inspiration"><div><div class="fw-eyebrow">A good trip starts somewhere</div><h3>Where will the next story take you?</h3><p>Collect places, shape your route, and bring every detail together.</p></div><button class="fw-home-btn fw-home-btn-primary" id="fwCreateTripBottom">Find inspiration ↗</button></section>
       </div>`;
       const create = () => openNewTripModal();
