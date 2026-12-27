@@ -696,6 +696,13 @@
 
 
 
+<style id="fw-for-you-clean-tiles">
+  /* Keep For You mosaics visual, with one clear label per day tile. */
+  .fw-magazine-cover .fw-book-cover-wallpaper-tile span,
+  .fw-magazine-cover .fw-book-day-wallpaper-tile span { display:none!important; }
+  .fw-magazine-cover .fw-book-tile-copy p { margin-top:5px; font-size:10px; letter-spacing:.2px; }
+  .fw-magazine-cover .fw-book-tile-copy h2 { margin-bottom:0; }
+</style>
 <style id="fw-kyushu-home-wallpaper">
 .fw-home-photo-mosaic{background:#26382e!important;overflow:hidden;isolation:isolate}
 .fw-wallpaper-grid{position:absolute;inset:0;display:grid;grid-template-columns:1.15fr .85fr 1fr;grid-template-rows:1fr 1fr;gap:4px;padding:4px}
@@ -3130,9 +3137,8 @@
             <div class="fw-book-tile-copy">
               <span class="fw-book-kicker">DAY ${String(dayIdx + 1).padStart(2,"0")} ${date ? " / " + escape(date) : ""}</span>
               <h2>${escape(d.title)}</h2>
-              <p>${d.stops.length} places <span>·</span> ${transit.totalMin} min in transit</p>
+              <p>${d.stops.length} places</p>
             </div>
-            <span class="fw-book-tile-open">OPEN CHAPTER ↗</span>
           </article>
         `;
       };
