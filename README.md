@@ -1,4 +1,4 @@
-# FlipWander 2.0
+# FlipWander 2.1
 
 A travel planner that reads like a magazine. It runs in the browser as a static site, works offline, and syncs through your own Google account.
 
@@ -18,6 +18,10 @@ A travel planner that reads like a magazine. It runs in the browser as a static 
 Everything is stored in the browser first (`localStorage`, keys starting with `flipwander_v2_`). After signing in it is also stored in Firestore at `users/{uid}`. When two devices changed different things, the changes are combined. The app keeps a copy of your journeys on the device every day (Settings, Earlier copies).
 
 ## Publishing
+
+Set up once: make the repository public (GitHub Pages needs a paid plan for private ones), choose Settings, Pages, Source: GitHub Actions, then run the workflow from the Actions tab. While the repository is private, only the tests run.
+
+FlipWander 2.0 at the same `github.io` address uses the same saved journeys, so use one of the two for editing.
 
 A push to `main` runs the tests and publishes to GitHub Pages (`.github/workflows/pages.yml`). `scripts/stamp.mjs` gives each release a version and tells the service worker which files to store.
 

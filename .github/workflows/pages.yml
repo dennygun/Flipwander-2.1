@@ -1,4 +1,4 @@
-name: Test and deploy FlipWander 2.0
+name: Test and deploy FlipWander 2.1
 on:
   push:
   workflow_dispatch:
@@ -14,9 +14,9 @@ jobs:
           node-version: 22
       - run: node --test tests/*.test.js
       - run: node scripts/stamp.mjs _site
-      - if: github.ref == 'refs/heads/main'
+      - if: github.ref == 'refs/heads/main' && !github.event.repository.private
         uses: actions/configure-pages@v5
-      - if: github.ref == 'refs/heads/main'
+      - if: github.ref == 'refs/heads/main' && !github.event.repository.private
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
@@ -24,7 +24,7 @@ jobs:
       contents: read
       pages: write
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: test
     runs-on: ubuntu-latest
     permissions:
