@@ -1,49 +1,53 @@
-const SHELL_CACHE = "fw-app-shell-v2";
-const APP_ROOT = new URL("./", self.registration.scope).href;
+/* Offline support. scripts/stamp.mjs fills in VERSION and FILES when the site is published. */
+"use strict";
 
-self.addEventListener("install", event => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(SHELL_CACHE);
-    try {
-      const response = await fetch(APP_ROOT, {cache:"reload"});
-      if (response.ok) await cache.put(APP_ROOT, response.clone());
-    } catch (error) {}
-    self.skipWaiting();
-  })());
-});
+const VERSION = "dev";
+const FILES = [];
+const APP = "fw-app-" + VERSION, TILES = "fw-tiles", MAX_TILES = 500;
+const INDEX = new URL("./", self.registration.scope).href;
 
-self.addEventListener("activate", event => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(names.filter(name => name.startsWith("fw-app-shell-") && name !== SHELL_CACHE).map(name => caches.delete(name)));
-    await self.clients.claim();
-  })());
-});
+self.addEventListener("install", event => event.waitUntil((async () => {
+  const cache = await caches.open(APP);
+  // All or nothing: a half-stored version would mix old and new files.
+  await cache.addAll([INDEX, ...FILES].map(url => new Request(url, { cache: "reload" })));
+  // Versions before this one stored no app files, so they can be replaced at once. Later ones wait until you tap Update.
+  if ((await caches.keys()).some(n => n.startsWith("fw-app-shell-"))) await self.skipWaiting();
+})()));
+
+self.addEventListener("activate", event => event.waitUntil((async () => {
+  for (const name of await caches.keys()) if (/^fw-app-/.test(name) && name !== APP) await caches.delete(name);
+  await self.clients.claim();
+})()));
+
+self.addEventListener("message", event => { if (event.data === "SKIP_WAITING") self.skipWaiting(); });
 
 self.addEventListener("fetch", event => {
-  const request = event.request;
+  const request = event.request, url = new URL(request.url);
   if (request.method !== "GET") return;
-  const url = new URL(request.url);
-  const isAppNavigation = request.mode === "navigate" && url.origin === self.location.origin;
-  event.respondWith((async () => {
-    if (isAppNavigation) {
-      try {
-        const fresh = await fetch(request, {cache:"no-store"});
-        if (fresh && fresh.ok) {
-          const cache = await caches.open(SHELL_CACHE);
-          await cache.put(APP_ROOT, fresh.clone());
-        }
-        return fresh;
-      } catch (error) {
-        const cache = await caches.open(SHELL_CACHE);
-        const fallback = await cache.match(APP_ROOT);
-        if (fallback) return fallback;
-        return Response.error();
-      }
-    }
-    const cached = await caches.match(request, {ignoreSearch:true});
-    if (cached) return cached;
-    try { return await fetch(request); }
-    catch (error) { return Response.error(); }
-  })());
+  if (url.origin === self.location.origin) return event.respondWith(appFile(request));
+  if (request.destination === "image") event.respondWith(image(request, url));
 });
+
+async function appFile(request) {
+  const cache = await caches.open(APP), key = request.mode === "navigate" ? INDEX : request;
+  const saved = await cache.match(key, { ignoreSearch: true });
+  if (saved && FILES.length) return saved;
+  try {
+    const fresh = await fetch(request);
+    if (fresh.ok && fresh.status === 200) cache.put(key, fresh.clone());
+    return fresh;
+  } catch (e) { return saved || Response.error(); }
+}
+
+async function image(request, url) {
+  const saved = await caches.match(request.url);
+  if (saved) return saved;
+  if (!url.hostname.endsWith("arcgisonline.com")) return fetch(request);
+  const fresh = await fetch(request.url, { mode: "cors", credentials: "omit" });
+  if (fresh.ok) {
+    const cache = await caches.open(TILES);
+    await cache.put(request.url, fresh.clone());
+    if (Math.random() < .05) { const keys = await cache.keys(); await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_TILES)).map(k => cache.delete(k))); }
+  }
+  return fresh;
+}
