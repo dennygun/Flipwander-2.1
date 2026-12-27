@@ -1,0 +1,334 @@
+/* The Log: each day's plan with what really happened written next to it, by tap, typing, voice or camera. */
+"use strict";
+
+const logPhotoDb = idb("flipwander-log-photos", 1, ["photos"]);
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let todayTimer = 0, logDraft = "", logAsNote = false, freshInk = "", listening = null;
+
+const mapsLink = (stop, text = "Directions", cls = "btn") => h`<a class="${cls}" href="${FW.directionsUrl(null, stop, "transit")}" target="_blank" rel="noopener">${icon("navigation")} ${text}</a>`;
+const logDay = trip => Math.max(0, state.activeDayIndex);
+const howLate = min => FW.formatDuration(min) + " behind plan";
+
+// ------------------------------------------------------------------ screen
+function renderToday(view, trip) {
+  clearTimeout(todayTimer);
+  todayTimer = setTimeout(() => { if (state.activeView === "today") renderWhenIdle(); }, 60000);
+  const now = new Date(), m = { ...FW.tripMoments(trip, now), trip }, live = FW.logDayIndex(trip, now);
+  if (m.status === "unscheduled") {
+    view.innerHTML = h`${heading("Log", trip.title)}<section class="empty">${icon("calendar-days")}<h2>When do you leave?</h2><p>Set a start date. The log then counts down, and on the road it shows what comes next.</p><button type="button" class="btn primary" data-act="edit-trip">Set the dates</button></section>`.s;
+    return;
+  }
+  if (m.status === "upcoming") return renderCountdown(view, trip, m);
+  const i = Math.min(logDay(trip), trip.days.length - 1), day = trip.days[i], r = FW.dayRecord(trip, i, now), writable = r.isToday || r.isPast, over = live < 0;
+  const tickets = trip.travelWallet.filter(w => w.dayId === day.id || (!w.dayId && w.date === r.iso));
+  const status = r.isToday ? r.behind >= 10 ? h`<span class="pace is-late">${howLate(r.behind)}</span>` : r.last && r.next && r.next.est !== null ? h`<span class="pace">On time</span>` : "" : "";
+  view.innerHTML = h`${dayTabs(trip, i, "log-day")}
+    ${over && i === 0 ? tripTotals(trip) : ""}
+    <header class="log-head"><div><p class="eyebrow">Day ${i + 1} of ${trip.days.length}, ${FW.formatDate(r.iso, { weekday: "long", day: "numeric", month: "long" })}</p><h1>${day.title}</h1></div><p class="facts">${status}${weatherChip(trip, i)}</p></header>
+    <div class="cols wide-left"><div>
+      ${r.isToday && nowPanel(trip, r)}
+      <section class="sheet" aria-label="Log of day ${i + 1}"><div class="sheet-head" aria-hidden="true"><span>Plan</span><span>Log</span></div>
+        ${r.isToday && !r.timeline.some(x => x.kind !== "stop" || x.arrived !== null) && h`<p class="sheet-tip">Type anything below: <b class="ink">ramen 1200</b> adds an expense, <b class="ink">arrived</b> stamps the time, the rest is a note.</p>`}${r.timeline.length ? h`<ol>${logRows(trip, r, writable)}</ol>` : h`<p class="sheet-empty">Nothing planned${writable ? ". Write the first line below." : " yet."}</p>`}
+        <div class="sheet-foot"><span>${r.reached} of ${plural(r.rows.length, "place")}</span><span>${money(trip, r.spent)} spent</span></div></section>
+      ${writable && composer(trip, r)}</div>
+    <aside>${tickets.length > 0 && h`<section class="card"><h2>Tickets for this day</h2>${tickets.map(ticketButton)}</section>`}
+      <div class="log-tools"><button type="button" class="btn" data-act="log-share">${icon("share-2")} Share this page</button><button type="button" class="btn" data-act="add-stop" data-day="${i}">${icon("plus")} Add a place</button><button type="button" class="btn" data-act="wallet">${icon("ticket")} Wallet</button>${over && FW.settleUp(trip).transfers.length > 0 && h`<button type="button" class="btn" data-act="go" data-view="budget">${icon("scale")} Settle the costs</button>`}</div></aside></div>`.s;
+  revealTab(view);
+  freshInk = "";
+  showLogHint();
+}
+const ticketButton = w => h`<button type="button" class="ticket" data-act="wallet" data-item="${w.id}"><small>${w.type}</small><b>${w.title}</b>${w.reference && h`<code>${w.reference}</code>`}</button>`;
+function tripTotals(trip) {
+  const stops = trip.days.flatMap(d => d.stops), reached = stops.filter(s => s.arrived || s.visited).length, km = Math.round(trip.days.reduce((n, d) => n + FW.dayTotals(d.stops).km, 0));
+  const photos = trip.log.filter(e => e.photoId).length, notes = trip.log.length - photos;
+  return h`<section class="recap"><h1>${trip.title}</h1><div class="stats"><div><b>${reached ? reached + " of " + stops.length : stops.length}</b><span>${reached ? "places reached" : "places"}</span></div><div><b>${km.toLocaleString("en-US")}</b><span>km on day routes</span></div><div><b>${money(trip, FW.budgetSummary(trip).spent)}</b><span>spent</span></div><div><b>${notes + photos}</b><span>notes and photos</span></div></div>
+    <div class="btn-row"><button type="button" class="btn primary" data-act="go" data-view="flip">${icon("book-open")} Read it as a book</button><button type="button" class="btn" data-act="duplicate-trip">${icon("copy")} Reuse this plan</button></div></section>`;
+}
+/** What to do now: one large button that is always the right one. */
+function nowPanel(trip, r) {
+  const { current, next } = r, code = s => trip.travelWallet.filter(w => s && w.stopId === s.id).map(ticketButton);
+  const from = current || (r.last && r.last.left !== null ? r.last : r.rows[r.rows.indexOf(next) - 1]), leg = next && from ? FW.estimateLeg(from.stop, next.stop) : null;
+  const leaveAt = next && leg ? next.start - leg.minutes : null, eta = next && next.est !== null && next.est - next.start >= 5 ? next.est : null;
+  const way = leg && FW.formatDuration(leg.minutes) + ({ walk: " on foot", drive: " by car" }[leg.mode] || " by transit");
+  const nextText = next && h`${FW.formatTime(next.start)} planned${eta !== null && h`, <strong>about ${FW.formatTime(eta)} at this pace</strong>`}${way && h`. ${eta === null && leaveAt > r.minute ? "Leave by " + FW.formatTime(leaveAt) + ", " : ""}${way}`}`;
+  const late = FW.catchUpTimes(r).length > 0 && r.behind >= 10 && h`<button type="button" class="btn light" data-act="log-catch-up">${icon("clock")} Move the rest of the day</button>`;
+  if (current) return h`<section class="now-card"><p>You are at</p><h2><button type="button" data-act="open-stop" data-stop="${current.stop.id}">${current.stop.name}</button></h2><p>since ${FW.formatTime(current.arrived)}</p>${code(current.stop)}
+    <div class="btn-row"><button type="button" class="btn stamp-btn" data-act="log-left" data-stop="${current.stop.id}">${icon("log-out")} Leaving now</button>${late}</div>
+    ${next && h`<div class="next"><p>Then</p><h3><button type="button" data-act="open-stop" data-stop="${next.stop.id}">${next.stop.name}</button></h3><p>${nextText}</p></div>`}</section>`;
+  if (next) return h`<section class="now-card"><p>Next</p><h2><button type="button" data-act="open-stop" data-stop="${next.stop.id}">${next.stop.name}</button></h2><p>${nextText}</p>${code(next.stop)}
+    <div class="btn-row"><button type="button" class="btn stamp-btn" data-act="log-arrive" data-stop="${next.stop.id}">${icon("stamp")} Arrived</button>${mapsLink(next.stop, "Take me there", "btn light")}${late}${r.rows.filter(x => FW.hasCoords(x.stop)).length > 1 && navigator.geolocation && h`<button type="button" class="btn ghost" data-act="log-locate">${icon("locate-fixed")} Which stop is this?</button>`}</div></section>`;
+  const tomorrow = trip.days[logDay(trip) + 1], first = tomorrow && FW.daySchedule(tomorrow.stops)[0];
+  return h`<section class="now-card"><h2>${r.rows.length ? "That was the plan for today" : "A free day"}</h2>${first ? h`<p>Tomorrow starts at ${FW.formatTime(first.start)}: ${first.stop.name}</p>` : h`<p>Write down how it went while you still remember.</p>`}</section>`;
+}
+function logRows(trip, r, writable) {
+  let nowShown = !r.isToday;
+  return r.timeline.flatMap(x => {
+    const line = [];
+    if (!nowShown && x.at !== null && x.at > r.minute) { nowShown = true; line.push(h`<li class="now-line"><span>${FW.formatTime(r.minute)}</span></li>`); }
+    const t = x.at === null ? "" : FW.formatTime(x.at);
+    if (x.kind === "note") {
+      const e = x.entry;
+      line.push(h`<li class="row is-note ${freshInk === e.id ? "is-fresh" : ""}"><span></span><time class="ink">${t}</time><button type="button" class="row-main" data-act="log-edit" data-id="${e.id}">${e.photoId && h`<span class="log-photo"><img data-log-photo="${e.photoId}" alt="${e.text || "Photo taken at " + t}"></span>`}${e.text && h`<span class="ink">${e.text}</span>`}</button></li>`);
+    } else if (x.kind === "expense") {
+      const e = x.expense;
+      line.push(h`<li class="row is-cost ${freshInk === e.id ? "is-fresh" : ""}"><span></span><time class="ink">${t}</time><button type="button" class="row-main" data-act="edit-expense" data-id="${e.id}"><span class="ink">${e.title}</span>${trip.collaborators.length > 1 && h`<small>${e.paidBy} paid</small>`}</button><b class="ink cost">${money(trip, e.amount)}</b></li>`);
+    } else {
+      const s = x.stop, logged = x.arrived !== null;
+      line.push(h`<li class="row is-stop ${logged || s.visited ? "is-logged" : ""} ${x.skipped ? "is-skipped" : ""} ${r.current && r.current.stop === s ? "is-current" : ""} ${freshInk === s.id ? "is-fresh" : ""}"><time class="pencil">${FW.formatTime(x.start)}</time>
+        ${logged ? h`<button type="button" class="ink stamped" data-act="log-times" data-stop="${s.id}" aria-label="Arrived ${FW.formatTime(x.arrived)}${x.left !== null && ", left " + FW.formatTime(x.left)}. Change the times of ${s.name}">${FW.formatTime(x.arrived)}${x.left !== null && h`<small>to ${FW.formatTime(x.left)}</small>`}</button>`
+          : writable ? h`<button type="button" class="stamp" data-act="log-arrive" data-stop="${s.id}" aria-label="Stamp arrival at ${s.name}">${s.visited ? icon("check") : x.est !== null && x.est - x.start >= 5 ? h`<small>~${FW.formatTime(x.est)}</small>` : icon("stamp")}</button>` : h`<span></span>`}
+        <button type="button" class="row-main" data-act="open-stop" data-stop="${s.id}"><b>${s.name}</b>${x.skipped && !s.visited ? h`<small>Not logged</small>` : s.notes && !logged && h`<small class="clip">${s.notes}</small>`}</button></li>`);
+    }
+    return line;
+  });
+}
+function composer(trip, r) {
+  return h`<form class="writer" data-submit="log-line"><div id="logHint" class="log-hint" aria-live="polite"></div>
+    <div class="writer-row"><label class="icon-btn" title="Add photos">${icon("camera")}<input type="file" accept="image/*" multiple data-change="log-photo" aria-label="Add photos"></label>
+      <input id="logLine" name="line" autocomplete="off" enterkeyhint="done" maxlength="600" data-input="log-type" value="${logDraft}" placeholder="${r.isToday ? "ramen 1200" : "14:30 ramen 1200"}" aria-label="Write in the log">
+      ${Speech && h`<button type="button" class="icon-btn mic" data-act="log-voice" aria-label="Speak instead of typing" title="Speak">${icon("mic")}</button>`}<button class="icon-btn send" aria-label="Write it in the log">${icon("arrow-up")}</button></div></form>`;
+}
+function renderCountdown(view, trip, m) {
+  const places = trip.days.flatMap(d => d.stops), todo = trip.checklist.filter(c => !c.done), unpinned = places.filter(s => !FW.hasCoords(s)), blank = trip.days.map((d, i) => d.stops.length ? 0 : i + 1).filter(Boolean);
+  const clash = trip.days.map((d, i) => FW.daySchedule(d.stops).some(r => r.issue) ? i + 1 : 0).filter(Boolean), pack = offlineMeta(trip.id);
+  const task = (ok, title, text, act, extra = "") => h`<li class="${ok ? "is-ok" : ""}">${icon(ok ? "circle-check" : "circle")}<div><b>${title}</b><small>${text}</small></div>${!ok && h`<button type="button" class="btn small" data-act="${act}" ${raw(extra)}>Open</button>`}</li>`;
+  view.innerHTML = h`${heading(trip.dates, trip.title)}
+    <div class="cols"><section class="count-card"><div class="count"><b>${m.daysUntil}</b><span>${m.daysUntil === 1 ? "day" : "days"} to go</span></div>${m.next && h`<div class="moments">${momentRows({ ...m, current: null })}</div>`}${weatherChip(trip, 0)}<p>Your log opens on the first day. Tap Arrived at each place, and write down what you spend and see.</p></section>
+    <section class="card"><h2>Ready to go?</h2><ul class="tasks">
+      ${task(!todo.length, "Checklist", todo.length ? plural(todo.length, "thing") + " left: " + todo.slice(0, 2).map(c => c.text).join(", ") : "Everything is ticked off", "go", 'data-view="checklist"')}
+      ${task(!blank.length, "Every day has a plan", blank.length ? "Nothing planned for day " + blank.slice(0, 5).join(", ") : plural(places.length, "place") + " planned", "go-day", 'data-day="' + (blank[0] - 1) + '"')}
+      ${task(!clash.length, "Timing works", clash.length ? "Clashes on day " + clash.slice(0, 5).join(", ") : "No clashes found", "go-day", 'data-day="' + (clash[0] - 1) + '"')}
+      ${task(!unpinned.length, "Places are on the map", unpinned.length ? unpinned.slice(0, 2).map(s => s.name).join(", ") + (unpinned.length > 2 ? " and " + (unpinned.length - 2) + " more" : "") + " not located" : "All located", "go", 'data-view="map"')}
+      ${task(trip.travelWallet.length > 0, "Tickets and bookings", trip.travelWallet.length ? plural(trip.travelWallet.length, "item") + " in your wallet" : "Keep booking codes and tickets in your wallet", "wallet")}
+      ${task(Boolean(pack), "Saved for offline", pack ? "Saved " + new Date(pack.savedAt).toLocaleDateString() : "Save the photos before you lose signal", "offline-pack")}</ul></section></div>`.s;
+}
+
+// ------------------------------------------------------------------ writing
+const currentRecord = () => { const trip = activeTrip(), i = Math.min(logDay(trip), trip.days.length - 1); return { trip, i, r: FW.dayRecord(trip, i) }; };
+/** The time for a new line: now, or just after the last thing written when an earlier day is filled in. */
+function lineMinute(r) {
+  if (r.isToday) return r.minute;
+  const at = r.timeline.filter(x => x.at !== null && (x.kind !== "stop" || x.arrived !== null)).map(x => x.left ?? x.at);
+  return Math.min(1679, at.length ? Math.max(...at) : r.rows.length ? r.rows[0].start : 720);
+}
+function readDraft() {
+  const { trip, i, r } = currentRecord(), p = FW.parseLogLine(logDraft, trip, r);
+  return { trip, i, r, p: logAsNote && p.kind !== "note" ? { kind: "note", text: logDraft.trim(), minutes: null } : p };
+}
+function showLogHint() {
+  const el = $("#logHint");
+  if (!el) return;
+  if (!logDraft.trim()) { el.innerHTML = ""; return; }
+  const { trip, r, p } = readDraft(), t = FW.formatTime(p.minutes ?? (p.kind === "arrive" && r.isPast ? p.row.start : lineMinute(r)));
+  const text = p.kind === "expense" ? h`<b>${FW.formatMoney(p.amount, p.currency, p.currency === trip.currency ? trip.currencySymbol : "")}</b> ${p.title}, ${p.category}${trip.collaborators.length > 1 && ", " + p.paidBy + " paid"}`
+    : p.kind === "arrive" ? h`<b>Arrived</b> at ${p.row.stop.name}` : p.kind === "leave" ? h`<b>Left</b> ${p.row.stop.name}` : h`<b>Note</b>`;
+  el.innerHTML = h`<span>${icon({ expense: "wallet", arrive: "stamp", leave: "log-out", note: "pencil" }[p.kind])}<span>${text}, ${t}</span></span>${p.kind !== "note" ? h`<button type="button" class="link" data-act="log-as-note">Keep as a note</button>` : ""}`.s;
+}
+const finishLine = () => { logDraft = ""; logAsNote = false; if (listening) listening.stop(); if (document.activeElement) document.activeElement.blur(); };
+function stamp(stopId, field, minutes, message) {
+  const { r } = currentRecord();
+  finishLine(); freshInk = stopId;
+  undoable(message, () => {
+    const s = findStop(state.activeTripId, stopId).stop;
+    s[field] = FW.stampAt(r.iso, minutes);
+    if (field === "arrived") {
+      s.visited = true; delete s.left;
+      // Arriving somewhere means you have left the place before.
+      if (r.current && r.current.stop.id !== stopId && minutes >= r.current.arrived) {
+        const leg = FW.estimateLeg(r.current.stop, s), guess = Math.max(r.current.arrived, minutes - (leg ? leg.minutes : 0));
+        findStop(state.activeTripId, r.current.stop.id).stop.left = FW.stampAt(r.iso, guess);
+      }
+    }
+  });
+}
+on({
+  "log-day": el => go({ activeDayIndex: Number(el.dataset.day) }, { scroll: false, replace: true }),
+  "log-type": el => { logDraft = el.value; if (!logDraft.trim()) logAsNote = false; showLogHint(); },
+  "log-as-note": () => { logAsNote = true; showLogHint(); $("#logLine").focus(); },
+  "log-arrive": el => {
+    const { r } = currentRecord(), row = r.rows.find(x => x.stop.id === el.dataset.stop), at = r.isToday ? r.minute : row.start;
+    stamp(row.stop.id, "arrived", at, r.isToday ? "Arrived at " + FW.formatTime(at) : "Logged as planned. Tap the time to change it.");
+  },
+  "log-left": el => { const { r } = currentRecord(); stamp(el.dataset.stop, "left", r.minute, "Left at " + FW.formatTime(r.minute)); },
+  "log-catch-up": () => {
+    const { r } = currentRecord(), moves = FW.catchUpTimes(r);
+    undoable("Moved " + plural(moves.length, "place") + " to later", () => moves.forEach(x => { findStop(state.activeTripId, x.id).stop.time = x.time; }));
+  },
+  "log-line": async () => {
+    if (!logDraft.trim()) return $("#logLine").focus();
+    const { trip, i, r, p } = readDraft(), minutes = p.minutes ?? (p.kind === "arrive" && r.isPast ? p.row.start : lineMinute(r));
+    if (p.kind === "arrive") return stamp(p.row.stop.id, "arrived", minutes, "Arrived at " + FW.formatTime(minutes));
+    if (p.kind === "leave") return stamp(p.row.stop.id, "left", Math.max(minutes, p.row.arrived), "Left at " + FW.formatTime(minutes));
+    const line = logDraft.trim(); let expense = null;
+    if (p.kind === "expense") {
+      finishLine();
+      expense = { id: newId("e"), title: p.title.slice(0, 120), category: p.category, date: r.iso, time: FW.formatTime(minutes), paidBy: p.paidBy, amount: FW.roundMoney(p.amount, trip.currency) };
+      if (p.currency !== trip.currency) {
+        const rate = await exchangeRate(p.currency, trip.currency);
+        if (rate) Object.assign(expense, { amount: FW.roundMoney(p.amount * rate.rate, trip.currency), originalAmount: p.amount, originalCurrency: p.currency });
+        else expense = null;
+      }
+    }
+    finishLine();
+    const id = expense ? expense.id : newId("log");
+    freshInk = id;
+    undoable(expense ? "Added " + money(trip, expense.amount) : p.kind === "expense" ? "No exchange rate offline, so this was kept as a note" : "Written down", () => {
+      const t = findTrip(trip.id); if (!t) return false;
+      if (expense) t.expenses.unshift(expense); else t.log.push({ id, at: FW.stampAt(r.iso, minutes), text: p.kind === "note" ? p.text : line });
+    });
+  },
+  "log-locate": el => {
+    el.disabled = true;
+    navigator.geolocation.getCurrentPosition(pos => {
+      el.disabled = false;
+      const { r } = currentRecord(), here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      const near = r.rows.filter(x => FW.hasCoords(x.stop)).map(row => ({ row, km: FW.haversineKm(here, row.stop) })).sort((a, b) => a.km - b.km)[0];
+      if (!near) return;
+      if (near.km > .5) return toast("The closest stop is " + near.row.stop.name + ", " + near.km.toFixed(1) + " km away");
+      if (near.row.arrived !== null) return toast("You are at " + near.row.stop.name + ", already logged at " + FW.formatTime(near.row.arrived));
+      stamp(near.row.stop.id, "arrived", r.minute, "Arrived at " + near.row.stop.name);
+    }, e => { el.disabled = false; toast(e.code === 1 ? "Allow location access in your browser to use this" : "Your position could not be found"); }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+  },
+  "log-voice": el => {
+    if (listening) return listening.stop();
+    const rec = listening = new Speech(), before = logDraft.trim();
+    rec.lang = navigator.language || "en-US"; rec.interimResults = true;
+    rec.onresult = e => { const input = $("#logLine"); logDraft = (before + " " + [...e.results].map(x => x[0].transcript).join("")).trim(); if (input) input.value = logDraft; showLogHint(); };
+    rec.onerror = e => { if (!["aborted", "no-speech"].includes(e.error)) toast(e.error === "not-allowed" ? "Allow the microphone in your browser to speak" : "Voice needs a connection. You can type instead."); };
+    rec.onend = () => { listening = null; $$(".mic").forEach(b => { b.classList.remove("is-on"); b.setAttribute("aria-label", "Speak instead of typing"); }); };
+    el.classList.add("is-on"); el.setAttribute("aria-label", "Stop listening");
+    rec.start();
+  },
+  "log-times": el => {
+    const at = findStop(state.activeTripId, el.dataset.stop), s = at.stop;
+    openDialog({ title: s.name, size: "sm", guard: true, body: h`<form class="form" data-submit="save-times" data-stop="${s.id}"><div class="grid2">${field("Arrived", h`<input type="time" name="arrived" required value="${s.arrived.slice(11)}">`)}${field("Left", h`<input type="time" name="left" value="${s.left ? s.left.slice(11) : ""}">`)}</div>
+      <div class="btn-row end"><button type="button" class="btn danger-text" data-act="clear-times" data-stop="${s.id}">Remove from log</button><button class="btn primary">Save</button></div></form>` });
+  },
+  "save-times": form => {
+    const v = formData(form), at = findStop(state.activeTripId, form.dataset.stop), iso = FW.dayIso(at.trip, at.dayIndex), planned = FW.daySchedule(at.day.stops)[at.index].start;
+    let a = FW.parseTime(v.arrived), l = v.left ? FW.parseTime(v.left) : null;
+    if (a < 240 && planned >= 720) a += 1440;
+    if (l !== null && l < a) l += 1440;
+    closeDialog();
+    undoable("Times saved", () => { const s = findStop(state.activeTripId, form.dataset.stop).stop; s.arrived = FW.stampAt(iso, a); if (l === null) delete s.left; else s.left = FW.stampAt(iso, l); });
+  },
+  "clear-times": el => { closeDialog(); undoable("Removed from the log", () => { const s = findStop(state.activeTripId, el.dataset.stop).stop; delete s.arrived; delete s.left; delete s.visited; }); },
+  "log-edit": el => {
+    const e = activeTrip().log.find(x => x.id === el.dataset.id);
+    const d = openDialog({ title: e.photoId ? "Photo" : "Note", size: e.photoId ? "md" : "sm", guard: true, body: h`<form class="form" data-submit="save-log" data-id="${e.id}">${e.photoId && h`<span class="log-photo is-large"><img data-log-photo="${e.photoId}" alt="${e.text}"></span><p class="small muted">Log photos are kept on this device. Save the ones you love to your photo library too.</p>`}
+      ${field(e.photoId ? "Caption" : "Text", h`<textarea name="text" rows="3" ${raw(e.photoId ? "" : "required")}>${e.text}</textarea>`)}${field("Time", h`<input type="time" name="time" required value="${e.at.slice(11)}">`)}
+      <div class="btn-row end"><button type="button" class="btn danger-text" data-act="delete-log" data-id="${e.id}">Delete</button><button class="btn primary">Save</button></div></form>` });
+    fillLogPhotos(d.el);
+  },
+  "save-log": form => {
+    const v = formData(form), id = form.dataset.id, { r } = currentRecord(), m = FW.parseTime(v.time);
+    closeDialog();
+    undoable("Saved", () => { const e = activeTrip().log.find(x => x.id === id); e.text = v.text.trim(); e.at = FW.stampAt(r.iso, m < 240 ? m + 1440 : m); });
+  },
+  "delete-log": el => { closeDialog(); undoable("Deleted from the log", () => { const t = activeTrip(); t.log = t.log.filter(e => e.id !== el.dataset.id); }); }
+});
+// Keep the keyboard open while the buttons next to the line are used, so they do not move away from under the finger.
+document.addEventListener("pointerdown", e => { if (e.target.closest(".writer .send, .writer .mic, .log-hint")) e.preventDefault(); });
+
+// ------------------------------------------------------------------ photos: full pictures stay on this device
+const logPhotoUrls = new Map();
+async function shrinkFile(file, max = 1600) {
+  const bmp = await createImageBitmap(file), k = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("This photo could not be read")), "image/jpeg", .82));
+}
+async function logPhotoUrl(id) {
+  if (!logPhotoUrls.has(id)) { const p = await logPhotoDb.get(id).catch(() => null); if (!p) return ""; if (!logPhotoUrls.has(id)) logPhotoUrls.set(id, URL.createObjectURL(p.blob)); }
+  return logPhotoUrls.get(id);
+}
+function fillLogPhotos(root) {
+  $$("img[data-log-photo]", root).forEach(async img => {
+    const url = await logPhotoUrl(img.dataset.logPhoto);
+    if (url) img.src = url; else img.parentElement.innerHTML = h`<small>This photo is on the device that took it</small>`.s;
+  });
+}
+on({
+  "log-photo": async el => {
+    const files = [...el.files].slice(0, 20), { trip, r } = currentRecord(), caption = logDraft.trim(), entries = [];
+    if (!files.length) return;
+    toast(files.length > 1 ? "Adding " + files.length + " photos…" : "Adding the photo…");
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const id = newId("photo"), taken = new Date(file.lastModified || 0), iso = FW.stampAt(r.iso, lineMinute(r));
+        await logPhotoDb.put({ id, tripId: trip.id, blob: await shrinkFile(file), savedAt: new Date().toISOString() });
+        const own = FW.localIso(taken) === r.iso ? FW.stampAt(r.iso, Math.max(240, taken.getHours() * 60 + taken.getMinutes())) : iso;
+        entries.push({ id: newId("log"), at: own, text: entries.length ? "" : caption, photoId: id });
+      } catch (e) { console.warn(e); failed++; }
+    }
+    if (!entries.length) return toast("These photos could not be added. The device may be out of space.");
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    finishLine(); freshInk = entries[0].id;
+    undoable(plural(entries.length, "photo") + " added" + (failed ? ", " + failed + " could not be read" : ""), () => { const t = findTrip(trip.id); if (!t) return false; t.log.push(...entries); });
+  }
+});
+
+// ------------------------------------------------------------------ share a day as a picture
+async function drawLogPage(trip, i) {
+  const r = FW.dayRecord(trip, i), W = 1080, M = 72, css = getComputedStyle(document.documentElement), sans = "Archivo, sans-serif", hand = '"Shantell Sans", cursive';
+  await Promise.all(["700 60px Archivo", "500 34px Archivo", '500 36px "Shantell Sans"'].map(f => document.fonts.load(f)));
+  const c = document.createElement("canvas"), x = c.getContext("2d"), INK = "#17211c", PEN = "#1d3fa6", GREY = "#5b675f", LINE = "#c3d1c2", RED = "#b3341f";
+  const wrap = (text, width, max) => {
+    const out = [""];
+    for (const w of text.split(/\s+/)) { const t = (out[out.length - 1] + " " + w).trim(); if (x.measureText(t).width <= width || !out[out.length - 1]) out[out.length - 1] = t; else out.push(w); }
+    if (out.length > max) { out.length = max; out[max - 1] += "…"; }
+    return out;
+  };
+  const shot = r.timeline.find(e => e.kind === "note" && e.entry.photoId), url = shot && await logPhotoUrl(shot.entry.photoId), img = url ? await new Promise(ok => { const p = new Image(); p.onload = () => ok(p); p.onerror = () => ok(null); p.src = url; }) : null;
+  const X = 320, rows = [];
+  for (const e of r.timeline) {
+    if (e.kind === "note" && !e.entry.text) continue;
+    x.font = e.kind === "stop" ? "700 36px " + sans : "500 34px " + hand;
+    const text = e.kind === "stop" ? e.stop.name : e.kind === "expense" ? e.expense.title : e.entry.text;
+    rows.push({ e, lines: wrap(text, W - X - M - (e.kind === "expense" ? 200 : 0), 3) });
+  }
+  const shown = rows.slice(0, 16), photoH = img ? 520 : 0;
+  x.font = "700 64px " + sans;
+  const title = wrap(trip.days[i].title, W - M * 2, 2), top = photoH + 130 + title.length * 72 + 40;
+  c.width = W; c.height = Math.max(1350, top + shown.reduce((n, l) => n + 38 + l.lines.length * 46, 0) + (rows.length > shown.length ? 60 : 0) + 150);
+  x.fillStyle = "#f8fbf5"; x.fillRect(0, 0, W, c.height); x.textBaseline = "alphabetic";
+  if (img) { const k = Math.max(W / img.width, photoH / img.height); x.save(); x.beginPath(); x.rect(0, 0, W, photoH); x.clip(); x.drawImage(img, (W - img.width * k) / 2, (photoH - img.height * k) / 2, img.width * k, img.height * k); x.restore(); }
+  let y = photoH + 90;
+  x.fillStyle = GREY; x.font = "500 32px " + sans; x.fillText(FW.formatDate(r.iso, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), M, y);
+  x.fillStyle = INK; x.font = "700 64px " + sans; title.forEach(l => { y += 72; x.fillText(l, M, y); });
+  y = top; x.strokeStyle = LINE; x.lineWidth = 2;
+  x.fillStyle = RED; x.fillRect(X - 30, y, 2, c.height - y - 120); x.fillRect(X - 24, y, 2, c.height - y - 120);
+  for (const { e, lines } of shown) {
+    const hgt = 38 + lines.length * 46, base = y + 54, logged = e.kind !== "stop" || e.arrived !== null;
+    x.beginPath(); x.moveTo(M, y); x.lineTo(W - M, y); x.stroke();
+    if (e.kind === "stop") { x.fillStyle = GREY; x.font = "500 28px " + sans; x.fillText(FW.formatTime(e.start), M, base); }
+    if (logged && e.at !== null) { x.fillStyle = PEN; x.font = "500 34px " + hand; x.fillText(FW.formatTime(e.at), M + 100, base); }
+    x.fillStyle = e.kind === "stop" ? logged ? INK : GREY : PEN; x.font = e.kind === "stop" ? "700 36px " + sans : "500 34px " + hand;
+    lines.forEach((l, n) => x.fillText(l, X, base + n * 46));
+    if (e.kind === "expense") { x.textAlign = "right"; x.fillText(money(trip, e.expense.amount), W - M, base); x.textAlign = "left"; }
+    y += hgt;
+  }
+  if (rows.length > shown.length) { x.fillStyle = GREY; x.font = "500 30px " + sans; x.fillText("and " + (rows.length - shown.length) + " more", X, y + 44); }
+  x.beginPath(); x.moveTo(M, c.height - 120); x.lineTo(W - M, c.height - 120); x.stroke();
+  x.fillStyle = INK; x.font = "700 30px " + sans; x.fillText(trip.title, M, c.height - 62, W - M * 2 - 220);
+  x.fillStyle = GREY; x.font = "500 28px " + sans; x.textAlign = "right"; x.fillText("FlipWander", W - M, c.height - 62);
+  return new Promise(ok => c.toBlob(ok, "image/png"));
+}
+on({
+  "log-share": () => {
+    const { trip, i, r } = currentRecord(), spends = r.timeline.some(x => x.kind === "expense");
+    const d = openDialog({ title: "Share this page", body: h`<p class="muted" id="pageWait">Drawing the page…</p><img id="pageShot" class="page-shot" alt="Picture of the log of day ${i + 1}" hidden>${spends && h`<p class="small muted">This picture shows what you spent. Anyone you send it to can read it.</p>`}<div class="btn-row end sticky"><button type="button" class="btn primary" data-act="log-send" disabled>${icon("share-2")} Share picture</button></div>` });
+    return drawLogPage(trip, i).then(blob => {
+      if (!d.el.isConnected) return;
+      d.file = new File([blob], fileSlug(trip) + "-day-" + (i + 1) + ".png", { type: "image/png" });
+      const img = $("#pageShot", d.el), url = URL.createObjectURL(blob);
+      img.onload = () => setTimeout(() => URL.revokeObjectURL(url), 60000); img.src = url; img.hidden = false; $("#pageWait", d.el).remove(); $("[data-act=log-send]", d.el).disabled = false;
+    });
+  },
+  "log-send": async () => {
+    const file = topDialog().file;
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ files: [file] }); return closeDialog(); } catch (e) { if (e.name === "AbortError") return; } }
+    download(file.name, file, "image/png"); toast("Picture saved");
+  }
+});

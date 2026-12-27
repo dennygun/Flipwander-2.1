@@ -2,21 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src https:; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>FlipWander</title>
-<meta name="description" content="Plan each day of a journey, see it on a map, share the costs, and carry it offline as a travel book.">
-<meta name="theme-color" content="#fffefa">
+<meta name="description" content="A travel planner that becomes your log: plan each day, write down what really happened, and keep it as a book.">
+<meta name="theme-color" content="#f8fbf5">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FlipWander">
 <meta property="og:title" content="FlipWander">
-<meta property="og:description" content="A travel plan that reads like a magazine.">
+<meta property="og:description" content="Plan it in pencil. Live it in ink.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="preload" href="vendor/fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="vendor/fonts/playfair-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/shantell-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -42,6 +42,7 @@
 <script src="js/places.js"></script>
 <script src="js/book.js"></script>
 <script src="js/views.js"></script>
+<script src="js/log.js"></script>
 <script src="js/dialogs.js"></script>
 <script src="js/share.js"></script>
 <script src="js/wallet.js"></script>

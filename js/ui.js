@@ -118,7 +118,7 @@ window.addEventListener("popstate", e => {
   if (!s || !s.fw) return;
   // A dialog closed by its own button leaves an entry behind: skip it.
   // Switching days inside Plan or Map is not a step of its own either.
-  const here = position(), sameScreen = s.view === here.view && s.trip === here.trip && ["edit", "map"].includes(s.view);
+  const here = position(), sameScreen = s.view === here.view && s.trip === here.trip && ["today", "edit", "map"].includes(s.view);
   if (s.dialog || sameScreen || samePosition(s, here)) { history.back(); return; }
   Object.assign(state, { activeView: s.view, activeDayIndex: s.day, bookPageIndex: s.page, activeTripId: s.trip, mapScope: s.scope, flipDirection: "none" });
   clampPosition(); savePosition(); render(); window.scrollTo({ top: 0 });

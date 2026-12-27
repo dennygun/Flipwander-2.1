@@ -2,8 +2,8 @@
 "use strict";
 
 const NAV = [
-  { view: "home", icon: "compass", label: "Journeys" }, { view: "today", icon: "sun", label: "Today" }, { view: "flip", icon: "book-open", label: "Book" },
-  { view: "edit", icon: "calendar-days", label: "Plan" }, { view: "map", icon: "map", label: "Map" }, { view: "grid", icon: "layout-grid", label: "Places" },
+  { view: "home", icon: "compass", label: "Journeys" }, { view: "today", icon: "notebook-pen", label: "Log" }, { view: "edit", icon: "calendar-days", label: "Plan" },
+  { view: "map", icon: "map", label: "Map" }, { view: "flip", icon: "book-open", label: "Book" }, { view: "grid", icon: "layout-grid", label: "Places" },
   { view: "checklist", icon: "list-checks", label: "Checklist" }, { view: "budget", icon: "wallet", label: "Budget" }
 ];
 const SYNC_TEXT = {
@@ -19,7 +19,7 @@ function render() {
   const theme = prefs.theme === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : prefs.theme;
   document.documentElement.dataset.theme = theme;
   document.body.dataset.view = state.activeView;
-  $('meta[name="theme-color"]').content = theme === "dark" ? "#161b18" : "#fffefa";
+  $('meta[name="theme-color"]').content = theme === "dark" ? "#161b18" : "#f8fbf5";
   document.title = trip && state.activeView !== "home" ? trip.title + " · FlipWander" : "FlipWander";
   $("#top").hidden = false; $("#bottom").hidden = !trip;
   $("#tabs").innerHTML = trip ? h`${NAV.map(n => h`<button type="button" data-act="go" data-view="${n.view}" ${n.view === state.activeView ? raw('aria-current="page"') : ""}>${n.label}</button>`)}`.s : "";
@@ -40,7 +40,7 @@ function render() {
     console.error(e);
     view.innerHTML = h`<section class="empty"><h2>This screen could not be shown</h2><p>Your journeys are safe on this device. ${e.message}</p><button class="btn primary" data-act="go" data-view="home">Back to Journeys</button></section>`.s;
   }
-  fillWeather(view);
+  fillWeather(view); fillLogPhotos(view);
   findMissingPhotos();
 }
 function renderSyncStatus() {
@@ -84,16 +84,16 @@ function renderHome(view) {
       <div class="lead-body"><span class="chip is-${lead.m.status}">${lead.m.status === "active" ? "Day " + (lead.m.dayIndex + 1) + " of " + lead.trip.days.length : countdown(lead.m)}</span>
         <h2>${lead.trip.title}</h2><p class="muted">${lead.trip.dates}</p>
         <div class="moments">${lead.m.status === "active" ? momentRows(lead.m) : h`${lead.m.next && momentRows({ ...lead.m, dayIndex: -1 })}${left > 0 && h`<button type="button" class="moment" data-act="open-trip" data-trip="${lead.trip.id}" data-view="checklist"><span class="eyebrow">Before you go</span><b>${plural(left, "thing")} left on your checklist</b></button>`}`}</div>
-        <div class="btn-row"><button type="button" class="btn primary" data-act="open-trip" data-trip="${lead.trip.id}" data-view="${lead.m.status === "active" ? "today" : "edit"}">${lead.m.status === "active" ? h`${icon("sun")} Open today` : h`${icon("calendar-days")} Open plan`}</button><button type="button" class="btn" data-act="open-trip" data-trip="${lead.trip.id}" data-view="flip">${icon("book-open")} Read the book</button></div></div></section>`}
+        <div class="btn-row"><button type="button" class="btn primary" data-act="open-trip" data-trip="${lead.trip.id}" data-view="${lead.m.status === "active" ? "today" : "edit"}">${lead.m.status === "active" ? h`${icon("notebook-pen")} Open the log` : h`${icon("calendar-days")} Open plan`}</button><button type="button" class="btn" data-act="open-trip" data-trip="${lead.trip.id}" data-view="flip">${icon("book-open")} Read the book</button></div></div></section>`}
     ${group(lead ? "Also planned" : "Planned", rest.filter(x => x.m.status !== "complete"))}
     ${group("Past journeys", rest.filter(x => x.m.status === "complete"))}`.s;
 }
 function renderWelcome(view) {
-  view.innerHTML = h`<section class="welcome"><div><p class="eyebrow">Your world, well explored</p><h1>Make room for<br><em>the journey.</em></h1>
-    <p class="muted">Plan each day, see it on a map, share the costs, and carry it all offline in a travel book of your own.</p>
+  view.innerHTML = h`<section class="welcome"><div><p class="eyebrow">The travel logbook</p><h1>Plan in pencil.<br><em>Live in ink.</em></h1>
+    <p class="muted">Plan each day, then write down what really happened next to it. You come home with the whole trip in one logbook, and it works without a signal.</p>
     <div class="btn-row"><button type="button" class="btn primary" data-act="new-trip">${icon("plus")} Plan a journey</button><button type="button" class="btn" data-act="import">${icon("file-up")} Import an itinerary</button></div>
     <p class="small muted">${state.user ? h`Signed in as ${state.user.email}. ${sync.status === "syncing" ? "Looking for your saved journeys…" : "No saved journeys in this account yet."}` : h`Already have journeys? <button type="button" class="link" data-act="account">Sign in</button> to load them.`} Or <button type="button" class="link" data-act="sample">open a sample trip</button>.</p></div>
-    <div class="welcome-art" aria-hidden="true"><span>${icon("mountain")}</span><span>${icon("train-front")}</span><span>${icon("utensils")}</span><span>${icon("bed-double")}</span><span>${icon("camera")}</span></div></section>`.s;
+    <div class="sheet welcome-sheet" aria-hidden="true"><div class="sheet-head"><span>Plan</span><span>Log</span></div>${[["09:00", "09:20", "Senso-ji"], ["", "09:45", "", "Rain stopped just as we got there"], ["11:00", "11:35", "Tsukiji market"], ["", "12:10", "", "Tamagoyaki", "¥1,200"], ["14:30", "", "teamLab Planets"]].map(([plan, real, place, words, cost]) => h`<div class="row ${real ? "is-logged" : ""}"><span class="pencil">${plan}</span><span class="ink">${real}</span><span class="row-main">${place ? h`<b>${place}</b>` : h`<span class="ink">${words}</span>`}</span>${cost && h`<b class="ink cost">${cost}</b>`}</div>`)}</div></section>`.s;
 }
 on({
   go: el => {
@@ -103,66 +103,16 @@ on({
       const m = activeTrip() && FW.tripMoments(activeTrip());
       if (v === "edit") patch.activeDayIndex = m && m.status === "active" ? m.dayIndex : 0;
     }
+    if (v === "today") patch.activeDayIndex = Math.max(0, FW.logDayIndex(activeTrip()));
     go(patch);
   },
-  "open-trip": el => { const v = el.dataset.view || "flip", m = FW.tripMoments(findTrip(el.dataset.trip)); go({ activeTripId: el.dataset.trip, activeView: v, activeDayIndex: v === "flip" ? -1 : m.status === "active" ? m.dayIndex : 0, bookPageIndex: 0, mapScope: "all" }); },
-  "pick-trip": el => go({ activeTripId: el.value, activeDayIndex: state.activeView === "flip" ? -1 : 0, bookPageIndex: 0, mapScope: "all" }),
+  "open-trip": el => { const v = el.dataset.view || "flip", m = FW.tripMoments(findTrip(el.dataset.trip)); go({ activeTripId: el.dataset.trip, activeView: v, activeDayIndex: v === "flip" ? -1 : v === "today" ? Math.max(0, FW.logDayIndex(findTrip(el.dataset.trip))) : m.status === "active" ? m.dayIndex : 0, bookPageIndex: 0, mapScope: "all" }); },
+  "pick-trip": el => go({ activeTripId: el.value, activeDayIndex: state.activeView === "flip" ? -1 : Math.max(0, FW.logDayIndex(findTrip(el.value))), bookPageIndex: 0, mapScope: "all" }),
   "open-stop": el => { if (el.dataset.trip) { state.activeTripId = el.dataset.trip; } openStop(el.dataset.stop); },
-  sample: () => { const t = sampleTrip(); state.trips.unshift(t); saveState(); go({ activeTripId: t.id, activeView: "flip", activeDayIndex: -1, bookPageIndex: 0 }); }
+  sample: () => { const t = sampleTrip(); state.trips.unshift(t); saveState(); go({ activeTripId: t.id, activeView: "today", activeDayIndex: 0, bookPageIndex: 0 }); }
 });
 
-// ------------------------------------------------------------------ today
-let todayTimer = 0;
-const mapsLink = (stop, text = "Directions", cls = "btn") => h`<a class="${cls}" href="${FW.directionsUrl(null, stop, "transit")}" target="_blank" rel="noopener">${icon("navigation")} ${text}</a>`;
-function renderToday(view, trip) {
-  clearTimeout(todayTimer);
-  todayTimer = setTimeout(() => { if (state.activeView === "today") renderWhenIdle(); }, 60000);
-  const m = { ...FW.tripMoments(trip), trip }, places = trip.days.flatMap(d => d.stops);
-  if (m.status === "unscheduled") {
-    view.innerHTML = h`${heading("Today", trip.title)}<section class="empty">${icon("calendar-days")}<h2>When do you leave?</h2><p>Set a start date to see a countdown, the weather, and what is happening now on each travel day.</p><button type="button" class="btn primary" data-act="edit-trip">Set the dates</button></section>`.s;
-    return;
-  }
-  if (m.status === "complete") {
-    const km = Math.round(trip.days.reduce((n, d) => n + FW.dayTotals(d.stops).km, 0)), b = FW.budgetSummary(trip);
-    view.innerHTML = h`${heading("Welcome home", trip.title, trip.dates)}<section class="recap"><div class="stats"><div><b>${trip.days.length}</b><span>days</span></div><div><b>${places.length}</b><span>places</span></div><div><b>${km.toLocaleString("en-US")}</b><span>km on day routes</span></div><div><b>${money(trip, b.spent)}</b><span>spent</span></div></div>
-      <div class="btn-row"><button type="button" class="btn primary" data-act="go" data-view="flip">${icon("book-open")} Relive it in the book</button>${FW.settleUp(trip).transfers.length > 0 && h`<button type="button" class="btn" data-act="go" data-view="budget">${icon("scale")} Settle the costs</button>`}<button type="button" class="btn" data-act="duplicate-trip">${icon("copy")} Reuse this plan</button></div></section>`.s;
-    return;
-  }
-  if (m.status === "upcoming") {
-    const todo = trip.checklist.filter(c => !c.done), unpinned = places.filter(s => !FW.hasCoords(s)), blank = trip.days.map((d, i) => d.stops.length ? 0 : i + 1).filter(Boolean);
-    const clash = trip.days.map((d, i) => FW.daySchedule(d.stops).some(r => r.issue) ? i + 1 : 0).filter(Boolean), pack = offlineMeta(trip.id);
-    const task = (ok, title, text, act, extra = "") => h`<li class="${ok ? "is-ok" : ""}">${icon(ok ? "circle-check" : "circle")}<div><b>${title}</b><small>${text}</small></div>${!ok && h`<button type="button" class="btn small" data-act="${act}" ${raw(extra)}>Open</button>`}</li>`;
-    view.innerHTML = h`${heading("Countdown", trip.title, trip.dates)}
-      <div class="cols"><section class="count-card"><div class="count"><b>${m.daysUntil}</b><span>${m.daysUntil === 1 ? "day" : "days"} to go</span></div>${m.next && h`<div class="moments">${momentRows({ ...m, current: null })}</div>`}${weatherChip(trip, 0)}</section>
-      <section class="card"><h2>Ready to go?</h2><ul class="tasks">
-        ${task(!todo.length, "Checklist", todo.length ? plural(todo.length, "thing") + " left: " + todo.slice(0, 2).map(c => c.text).join(", ") : "Everything is ticked off", "go", 'data-view="checklist"')}
-        ${task(!blank.length, "Every day has a plan", blank.length ? "Nothing planned for day " + blank.slice(0, 5).join(", ") : plural(places.length, "place") + " planned", "go-day", 'data-day="' + (blank[0] - 1) + '"')}
-        ${task(!clash.length, "Timing works", clash.length ? "Clashes on day " + clash.slice(0, 5).join(", ") : "No clashes found", "go-day", 'data-day="' + (clash[0] - 1) + '"')}
-        ${task(!unpinned.length, "Places are on the map", unpinned.length ? unpinned.slice(0, 2).map(s => s.name).join(", ") + (unpinned.length > 2 ? " and " + (unpinned.length - 2) + " more" : "") + " not located" : "All located", "go", 'data-view="map"')}
-        ${task(trip.travelWallet.length > 0, "Tickets and bookings", trip.travelWallet.length ? plural(trip.travelWallet.length, "item") + " in your wallet" : "Keep booking codes and tickets in your wallet", "wallet")}
-        ${task(Boolean(pack), "Saved for offline", pack ? "Saved " + new Date(pack.savedAt).toLocaleDateString() : "Save the photos before you lose signal", "offline-pack")}</ul></section></div>`.s;
-    return;
-  }
-  const day = trip.days[m.dayIndex], rows = FW.daySchedule(day.stops), iso = FW.dayIso(trip, m.dayIndex);
-  const tickets = trip.travelWallet.filter(w => w.dayId === day.id || (!w.dayId && w.date === iso) || (m.next && w.stopId === m.next.stop.id));
-  const untilNext = m.next ? m.next.start - m.minute : 0;
-  const lastRow = m.next && rows.find(r => m.next.dayIndex === m.dayIndex && rows[rows.indexOf(r) + 1]?.stop === m.next.stop);
-  const leaveIn = lastRow && lastRow.leg ? untilNext - lastRow.leg.minutes : null;
-  const spentToday = trip.expenses.filter(e => e.date === iso).reduce((n, e) => n + e.amount, 0);
-  view.innerHTML = h`${heading("Day " + (m.dayIndex + 1) + " of " + trip.days.length + " · " + FW.formatDate(iso, { weekday: "long", day: "numeric", month: "long" }), day.title, day.editorialNote, weatherChip(trip, m.dayIndex))}
-    <div class="cols wide-left"><div>
-      <section class="now-card">${m.current ? h`<div><p class="eyebrow">Now, until ${FW.formatTime(m.current.end)}</p><h2><button type="button" data-act="open-stop" data-stop="${m.current.stop.id}">${m.current.stop.name}</button></h2>${m.current.stop.notes && h`<p>${m.current.stop.notes}</p>`}</div>` : h`<div><p class="eyebrow">Now</p><h2>Free time</h2></div>`}
-        ${m.next ? h`<div class="next"><p class="eyebrow">Next${m.next.dayIndex > m.dayIndex ? ", " + FW.formatDate(m.next.date, { weekday: "long" }) : " in " + FW.formatDuration(untilNext)}</p><h3><button type="button" data-act="open-stop" data-stop="${m.next.stop.id}">${m.next.stop.name}</button></h3>
-          <p>${m.next.time}${leaveIn !== null && h` · ${leaveIn > 0 ? "leave by " + FW.formatTime(m.next.start - lastRow.leg.minutes) : h`<strong>leave now</strong>`}, about ${FW.formatDuration(lastRow.leg.minutes)} ${lastRow.leg.mode === "walk" ? "on foot" : lastRow.leg.mode === "drive" ? "by car" : "by transit"}`}</p>${mapsLink(m.next.stop, "Take me there", "btn light")}</div>` : h`<p>That was the last stop of the trip.</p>`}</section>
-      <section class="card"><h2>Today's plan</h2>${rows.length ? h`<ol class="today-list">${rows.map(r => h`<li class="${r.stop.visited ? "is-done" : ""} ${m.current && m.current.stop === r.stop ? "is-now" : ""}"><time>${FW.formatTime(r.start)}</time><button type="button" class="grow" data-act="open-stop" data-stop="${r.stop.id}"><b>${r.stop.name}</b>${r.stop.notes && h`<small>${r.stop.notes}</small>`}</button><label class="tick"><input type="checkbox" data-change="visited" data-stop="${r.stop.id}" ${checked(r.stop.visited)} aria-label="Visited ${r.stop.name}"></label></li>`)}</ol>` : h`<p class="muted">Nothing planned today.</p>`}
-        <button type="button" class="btn small" data-act="add-stop" data-day="${m.dayIndex}">${icon("plus")} Add a place</button></section></div>
-    <aside><section class="card"><h2>Tickets for today</h2>${tickets.length ? tickets.map(w => h`<button type="button" class="ticket" data-act="wallet" data-item="${w.id}"><span class="eyebrow">${w.type}</span><b>${w.title}</b>${w.reference && h`<code>${w.reference}</code>`}</button>`) : h`<p class="muted">No bookings linked to today.</p>`}<button type="button" class="btn small" data-act="wallet">${icon("ticket")} Open wallet</button></section>
-      <section class="card"><h2>Spent today</h2><p class="big">${money(trip, spentToday)}</p><button type="button" class="btn small" data-act="add-expense">${icon("plus")} Add expense</button></section></aside></div>`.s;
-}
-on({
-  visited: el => { const at = findStop(state.activeTripId, el.dataset.stop); if (at) { if (el.checked) at.stop.visited = true; else delete at.stop.visited; saveState(); el.blur(); render(); } },
-  "go-day": el => go({ activeView: "edit", activeDayIndex: Number(el.dataset.day) })
-});
+on({ "go-day": el => go({ activeView: "edit", activeDayIndex: Number(el.dataset.day) }) });
 
 // ------------------------------------------------------------------ plan
 const ISSUES = { order: "The next stop starts earlier than this one", late: "Too tight for the next stop" };

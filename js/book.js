@@ -42,16 +42,26 @@ function renderBook(view, trip) {
   attachFluidSwipe($("#book"));
 }
 function renderDaily(view, trip) {
-  const i = state.activeDayIndex, day = trip.days[i], rows = FW.daySchedule(day.stops), total = FW.dayTotals(day.stops), date = FW.formatDate(FW.dayIso(trip, i), { weekday: "long", day: "numeric", month: "long" });
+  const i = state.activeDayIndex, day = trip.days[i], rows = FW.daySchedule(day.stops), written = bookNotes(trip, i), total = FW.dayTotals(day.stops), date = FW.formatDate(FW.dayIso(trip, i), { weekday: "long", day: "numeric", month: "long" });
   const anim = state.flipDirection === "none" ? "" : "flip-" + state.flipDirection;
   state.flipDirection = "none";
   view.innerHTML = h`<div class="daily-bar"><button type="button" class="btn small" data-act="book-cover">${icon("book-open")} Cover</button><span class="muted small">Day ${i + 1} of ${trip.days.length}</span><span class="btn-row"><button type="button" class="btn small" data-act="go" data-view="edit">${icon("pencil")} Edit</button><button type="button" class="icon-btn" data-act="book-day" data-step="-1" aria-label="${i ? "Previous day" : "Back to the cover"}">${icon("chevron-left")}</button><button type="button" class="icon-btn" data-act="book-day" data-step="1" ${i < trip.days.length - 1 ? "" : raw("disabled")} aria-label="Next day">${icon("chevron-right")}</button></span></div>
     <div id="book" class="daily ${anim}"><aside><div class="day-tile hero">${dayMosaic(day)}<span class="tile-copy"><span class="kicker">Day ${i + 1}${date && " / " + date}</span><b>${day.title}</b><small>${plural(day.stops.length, "place")}${total.minutes > 0 && " · " + FW.formatDuration(total.minutes) + " travelling"}</small></span></div>
       ${day.editorialNote && h`<p class="standfirst">${day.editorialNote}</p>`}<p>${weatherChip(trip, i)}</p><button type="button" class="btn" data-act="day-on-map" data-day="${i}">${icon("map")} See this day on the map</button></aside>
-    <section>${rows.length ? rows.map((r, n) => { const s = r.stop, next = rows[n + 1]; return h`<article class="story" data-story="${s.id}"><button type="button" class="story-photo" data-act="open-stop" data-stop="${s.id}" tabindex="-1" aria-hidden="true">${photo(stopPhoto(s), s.category)}</button><div><p class="kicker">${FW.formatTime(r.start)}${s.cost > 0 && " · " + money(trip, s.cost)}</p><h2><button type="button" data-act="open-stop" data-stop="${s.id}">${s.name}</button></h2>${(s.notes || s.summary) && h`<p class="story-text">${s.notes || s.summary}</p>`}</div></article>
+    <section>${written.before}${rows.length ? rows.map((r, n) => { const s = r.stop, next = rows[n + 1]; return h`<article class="story" data-story="${s.id}"><button type="button" class="story-photo" data-act="open-stop" data-stop="${s.id}" tabindex="-1" aria-hidden="true">${photo(stopPhoto(s), s.category)}</button><div><p class="kicker">${s.arrived ? h`<span class="ink">${s.arrived.slice(11)}</span>` : FW.formatTime(r.start)}${s.cost > 0 && " · " + money(trip, s.cost)}</p><h2><button type="button" data-act="open-stop" data-stop="${s.id}">${s.name}</button></h2>${(s.notes || s.summary) && h`<p class="story-text">${s.notes || s.summary}</p>`}</div></article>${written.after.get(s.id)}
       ${next && h`<a class="story-leg" href="${FW.directionsUrl(s, next.stop, s.transitModeToNext)}" target="_blank" rel="noopener">${icon(MODES[s.transitModeToNext].icon)}<span>${r.leg ? FW.formatDuration(r.leg.minutes) + (r.leg.km ? " · " + r.leg.km + " km · " : " · ") + r.leg.label : "Directions"}</span>${icon("external-link")}</a>`}`; }) : h`<div class="empty">${icon("book-open")}<h2>A blank chapter</h2><p>Nothing is planned for this day yet.</p><button type="button" class="btn primary" data-act="go" data-view="edit">Plan this day</button></div>`}
       ${i < trip.days.length - 1 && h`<button type="button" class="next-day" data-act="book-day" data-step="1"><span class="kicker">Next chapter</span><b>${trip.days[i + 1].title}</b>${icon("arrow-right")}</button>`}</section></div>`.s;
   attachFluidSwipe($("#book"));
+}
+/** Notes and photos from the log, placed after the stop where they were written. */
+function bookNotes(trip, i) {
+  const after = new Map(), before = [];
+  let list = before;
+  for (const x of FW.dayRecord(trip, i).timeline) {
+    if (x.kind === "stop") { list = []; after.set(x.stop.id, list); }
+    else if (x.kind === "note") list.push(h`<figure class="story-note">${x.entry.photoId && h`<span class="log-photo"><img data-log-photo="${x.entry.photoId}" alt="${x.entry.text || "Travel photo"}"></span>`}${x.entry.text && h`<figcaption class="ink">${x.entry.text}</figcaption>`}</figure>`);
+  }
+  return { before, after };
 }
 function flipBookPage(step) {
   if (bookFlipping) return;

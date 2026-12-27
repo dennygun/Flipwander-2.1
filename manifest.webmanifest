@@ -1,14 +1,15 @@
 {
-  "name": "FlipWander: travel journal and planner",
+  "name": "FlipWander: travel planner and logbook",
   "short_name": "FlipWander",
-  "description": "Plan each day of a journey, see it on a map, share the costs, and carry it offline as a travel book.",
+  "description": "A travel planner that becomes your log: plan each day, write down what really happened, and keep it as a book.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f2eb",
+  "background_color": "#e9f0e7",
   "theme_color": "#294b3b",
   "categories": ["travel", "lifestyle"],
+  "shortcuts": [{ "name": "Write in the log", "short_name": "Log", "url": "./#log", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

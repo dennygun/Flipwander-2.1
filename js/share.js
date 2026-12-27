@@ -67,6 +67,8 @@ on({
     closeAllDialogs();
     undoable(how === "replace" ? "Journey replaced. Your wallet was kept." : "Added to your journeys", () => {
       if (how === "copy") { t.id = "trip_" + Date.now(); t.title += " (shared)"; }
+      // The other person's copy never holds your log, so yours is carried over.
+      if (how === "replace" && mine) { const was = new Map(mine.days.flatMap(d => d.stops).map(s => [s.id, s])); t.log = mine.log; t.days.forEach(d => d.stops.forEach(s => { const o = was.get(s.id); if (o) for (const k of ["arrived", "left", "visited"]) if (o[k]) s[k] = o[k]; })); }
       if (how === "replace" && mine) state.trips[state.trips.indexOf(mine)] = { ...t, travelWallet: mine.travelWallet.length ? mine.travelWallet : t.travelWallet, expenses: t.expenses.length ? t.expenses : mine.expenses, budgetTarget: mine.budgetTarget || 0 };
       else state.trips.unshift(t);
       Object.assign(state, { activeTripId: t.id, activeView: "flip", activeDayIndex: -1, bookPageIndex: 0 });
@@ -80,7 +82,7 @@ const shortId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(n => "
 function openShare() {
   const trip = activeTrip(), link = prefs.shares[trip.id];
   openDialog({
-    title: "Share this journey", eyebrow: trip.title, body: h`<p>Anyone with the link gets their own copy of the plan, map and checklist. Your wallet and booking codes are never included.</p>
+    title: "Share this journey", eyebrow: trip.title, body: h`<p>Anyone with the link gets their own copy of the plan, map and checklist. Your wallet, booking codes and log are never included.</p>
       ${trip.expenses.length > 0 && h`<label class="check-line"><input type="checkbox" id="shareBudget" ${checked(link && link.budget)}> Include the expenses</label>`}
       ${signedIn() ? "" : h`<p class="small muted">${icon("user")} <button type="button" class="link" data-act="account">Sign in</button> to get a short link that you can update or switch off later.</p>`}
       <div class="btn-row"><button type="button" class="btn primary" data-act="share-link">${icon("share-2")} ${link && signedIn() ? "Update and share link" : "Share link"}</button><button type="button" class="btn" data-act="export-trip">${icon("download")} Save as file</button></div>

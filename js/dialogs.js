@@ -146,7 +146,7 @@ on({
     const x = 'data-stop="' + at.stop.id + '"';
     openDialog({ title: at.stop.name, size: "sm", cls: "menu", body: h`${menuItem("edit-stop", "pencil", "Edit", x)}${at.trip.days.length > 1 && menuItem("move-stop", "calendar-arrow-up", "Move to another day", x)}${menuItem("copy-stop", "copy", "Duplicate", x)}${menuItem("ticket-for", "ticket", "Add a ticket or booking", x)}${menuItem("delete-stop", "trash-2", "Delete", x, true)}` });
   },
-  "copy-stop": el => { const at = findStop(state.activeTripId, el.dataset.stop); undoable("Place duplicated", () => { at.day.stops.splice(at.index + 1, 0, { ...cleanCopy(at.stop), id: newId("s"), visited: undefined }); }); },
+  "copy-stop": el => { const at = findStop(state.activeTripId, el.dataset.stop); undoable("Place duplicated", () => { at.day.stops.splice(at.index + 1, 0, { ...cleanCopy(at.stop), id: newId("s"), visited: undefined, arrived: undefined, left: undefined }); }); },
   "move-stop": el => {
     const at = findStop(state.activeTripId, el.dataset.stop); closeAllDialogs();
     openDialog({ title: "Move to", eyebrow: at.stop.name, size: "sm", cls: "menu", body: at.trip.days.map((day, i) => i === at.dayIndex ? "" : menuItem("move-to", "calendar-days", "Day " + (i + 1) + " · " + day.title, 'data-stop="' + at.stop.id + '" data-day="' + i + '"')) });
@@ -204,7 +204,7 @@ on({
   "edit-day": () => { const day = activeTrip().days[selectedDay()]; openDialog({ title: "Edit day", guard: true, body: h`<form data-submit="save-day" data-day="${day.id}" class="form">${field("Title", h`<input name="title" required maxlength="120" value="${day.title}" data-autofocus>`)}${field("Note", h`<textarea name="note" rows="3" placeholder="What is this day about?">${day.editorialNote}</textarea>`)}<div class="btn-row end"><button class="btn primary">Save</button></div></form>` }); },
   "save-day": form => { const day = activeTrip().days.find(d => d.id === form.dataset.day), v = formData(form); if (day) { day.title = v.title.trim() || day.title; day.editorialNote = v.note.trim(); } closeDialog(); saveState(); render(); },
   "add-day": () => { const t = activeTrip(), i = selectedDay(); undoable("Day added", () => { t.days.splice(i + 1, 0, { id: newId("day"), title: "New day", editorialNote: "", stops: [] }); state.activeDayIndex = i + 1; }); },
-  "copy-day": () => { const t = activeTrip(), i = selectedDay(); undoable("Day duplicated", () => { const c = cleanCopy(t.days[i]); c.id = newId("day"); c.title += " (copy)"; c.stops.forEach((s, n) => { s.id = newId("s" + n); delete s.visited; }); t.days.splice(i + 1, 0, c); state.activeDayIndex = i + 1; }); },
+  "copy-day": () => { const t = activeTrip(), i = selectedDay(); undoable("Day duplicated", () => { const c = cleanCopy(t.days[i]); c.id = newId("day"); c.title += " (copy)"; c.stops.forEach((s, n) => { s.id = newId("s" + n); delete s.visited; delete s.arrived; delete s.left; }); t.days.splice(i + 1, 0, c); state.activeDayIndex = i + 1; }); },
   "shift-day": el => { const t = activeTrip(), i = selectedDay(), j = i + Number(el.dataset.step); undoable("Now day " + (j + 1), () => { t.days.splice(j, 0, t.days.splice(i, 1)[0]); state.activeDayIndex = j; }); },
   "delete-day": () => { const t = activeTrip(), i = selectedDay(); undoable("Day " + (i + 1) + " deleted", () => { t.days.splice(i, 1); }); }
 });
@@ -270,8 +270,8 @@ on({
   },
   "duplicate-trip": el => {
     const src = findTrip(el.dataset.trip) || activeTrip(), c = cleanCopy(src);
-    Object.assign(c, { id: "trip_" + Date.now(), title: c.title + " (copy)", startDate: "", dates: FW.dateRangeLabel("", c.days.length), expenses: [], travelWallet: [] });
-    c.checklist.forEach(x => { x.done = false; }); c.days.forEach(d => d.stops.forEach(s => { delete s.visited; }));
+    Object.assign(c, { id: "trip_" + Date.now(), title: c.title + " (copy)", startDate: "", dates: FW.dateRangeLabel("", c.days.length), expenses: [], travelWallet: [], log: [] });
+    c.checklist.forEach(x => { x.done = false; }); c.days.forEach(d => d.stops.forEach(s => { delete s.visited; delete s.arrived; delete s.left; }));
     state.trips.unshift(FW.normalizeTrip(c)); saveState(); go({ activeTripId: c.id, activeView: "edit", activeDayIndex: 0 }); toast("Copied. Set new dates when you are ready.");
   },
   "delete-trip": async el => {

@@ -124,6 +124,7 @@
     s.transitModeToNext = { walking: "walk", walk: "walk", driving: "drive", drive: "drive" }[s.transitModeToNext] || "transit";
     s.image = cleanImage(s.image);
     s.wallpaperImage = cleanImage(s.wallpaperImage);
+    for (const k of ["arrived", "left"]) if (k in s && !(s[k] = cleanStamp(s[k]))) delete s[k];
     if ("wallpaperImagePage" in s && !/^https?:\/\//i.test(str(s.wallpaperImagePage))) delete s.wallpaperImagePage;
     return s;
   }
@@ -148,19 +149,20 @@
     t.checklist = uniqueIds(objects(t.checklist), "ck_").map(c => ({ ...c, text: str(c.text), category: str(c.category, "General") || "General", done: Boolean(c.done) }));
     t.expenses = uniqueIds(objects(t.expenses), "ex_").map(e => ({ ...e, title: str(e.title), amount: num(e.amount), category: str(e.category, "Other") || "Other", paidBy: str(e.paidBy) || t.collaborators[0] }));
     t.travelWallet = uniqueIds(objects(t.travelWallet), "wallet_");
+    t.log = uniqueIds(objects(t.log).filter(e => cleanStamp(e.at)), "log_").map(e => ({ ...e, at: cleanStamp(e.at), text: str(e.text) }));
     t.dates = isIsoDate(str(t.startDate).slice(0, 10)) ? dateRangeLabel(t.startDate.slice(0, 10), t.days.length) : str(t.dates);
     return t;
   }
   const normalizeTrips = list => uniqueIds((Array.isArray(list) ? list : []).map(normalizeTrip).filter(Boolean), "trip_");
 
-  /** Copy of a trip that is safe to hand to other people. The wallet always stays private. */
+  /** Copy of a trip that is safe to hand to other people. The wallet and the log always stay private. */
   function shareableTrip(trip, { budget = false } = {}) {
     const c = JSON.parse(JSON.stringify(trip));
-    delete c.travelWallet; delete c.budgetTarget;
+    delete c.travelWallet; delete c.budgetTarget; delete c.log;
     if (!budget) c.expenses = [];
     const slim = v => str(v).startsWith("data:") ? "" : str(v);
     c.coverImage = slim(c.coverImage);
-    c.days.forEach(d => d.stops.forEach(s => { s.image = slim(s.image); s.wallpaperImage = slim(s.wallpaperImage); delete s.visited; }));
+    c.days.forEach(d => d.stops.forEach(s => { s.image = slim(s.image); s.wallpaperImage = slim(s.wallpaperImage); delete s.visited; delete s.arrived; delete s.left; }));
     return c;
   }
 
@@ -536,8 +538,140 @@
     return { title, startDate: findStartDate(text, now), days };
   }
 
+  // ---------------------------------------------------------------- the log: what really happened, next to the plan
+  // Times are kept as the local clock where the traveller was ("2027-02-10T09:15"), so they never shift with the time zone.
+  const DAY_STARTS = 240; // Before 04:00 still belongs to the night before.
+  const cleanStamp = v => { const m = str(v).match(/^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d)/); return m && isIsoDate(m[1]) ? m[0] : ""; };
+  const stampAt = (iso, minutes) => addDays(iso, Math.floor(minutes / 1440)) + "T" + formatTime(minutes);
+  const stampMinutes = (iso, stamp) => daysBetween(iso, stamp.slice(0, 10)) * 1440 + parseTime(stamp.slice(11));
+  const minutesInto = (iso, now) => daysBetween(iso, localIso(now)) * 1440 + now.getHours() * 60 + now.getMinutes();
+  /** The day of the trip whose page is being written now, or -1 outside the trip. */
+  function logDayIndex(trip, now = new Date()) {
+    const start = tripStart(trip, now);
+    if (!start) return -1;
+    const minute = minutesInto(start, now), i = Math.floor((minute - DAY_STARTS) / 1440);
+    return minute < 0 || i >= trip.days.length ? -1 : Math.max(0, i);
+  }
+  const expenseMinutes = e => { const t = parseTime(e.time); return t === null ? null : t < DAY_STARTS ? t + 1440 : t; };
+  /** One page of the log: every stop with planned, real and expected times, mixed with notes, photos and expenses in order. */
+  function dayRecord(trip, dayIndex, now = new Date()) {
+    const day = trip.days[dayIndex], iso = dayIso(trip, dayIndex, now), minute = iso ? minutesInto(iso, now) : 0;
+    const isToday = Boolean(iso) && logDayIndex(trip, now) === dayIndex;
+    const rows = daySchedule(day.stops).map((r, index) => ({
+      ...r, index, kind: "stop", est: null, skipped: false,
+      arrived: iso && r.stop.arrived ? stampMinutes(iso, r.stop.arrived) : null, left: iso && r.stop.left ? stampMinutes(iso, r.stop.left) : null
+    }));
+    const last = rows.filter(r => r.arrived !== null).sort((a, b) => b.arrived - a.arrived)[0] || null;
+    const ahead = rows.filter(r => r.arrived === null && (!last || r.index > last.index));
+    if (last) rows.forEach(r => { r.skipped = r.arrived === null && r.index < last.index; });
+    let current = null, next = null, behind = 0;
+    if (isToday) {
+      current = last && last.left === null ? last : null;
+      next = last ? ahead[0] || null : ahead.find(r => r.end > minute) || null;
+      if (last && next) {
+        const free = last.left ?? last.arrived + last.stop.durationMin;
+        // Someone who stopped logging hours ago is not hours late, so the plan is shown as it was.
+        if (minute - free <= 180) {
+          let clock = last.left ?? Math.max(free, minute), from = last.stop;
+          ahead.forEach((r, n) => {
+            const leg = estimateLeg(from, r.stop);
+            r.est = Math.max(r.start, clock + (leg ? leg.minutes : 0), n ? 0 : minute);
+            clock = r.est + r.stop.durationMin; from = r.stop;
+          });
+          behind = next.est - next.start;
+        } else current = null;
+      }
+    }
+    const notes = trip.log.map(e => ({ kind: "note", entry: e, at: iso ? stampMinutes(iso, e.at) : -1 })).filter(n => n.at >= (dayIndex ? DAY_STARTS : 0) && n.at < 1440 + DAY_STARTS);
+    const costs = trip.expenses.filter(e => iso && e.date === iso).reverse().map(e => ({ kind: "expense", expense: e, at: expenseMinutes(e) }));
+    const timeline = [...rows.map(r => ({ ...r, at: r.arrived ?? r.est ?? r.start })), ...notes, ...costs.filter(c => c.at !== null)].sort((a, b) => a.at - b.at).concat(costs.filter(c => c.at === null));
+    return { iso, minute, isToday, isPast: Boolean(iso) && !isToday && minute >= 1440, rows, timeline, current, next, behind, last,
+      reached: rows.filter(r => r.arrived !== null || r.stop.visited).length, spent: roundMoney(costs.reduce((n, c) => n + c.expense.amount, 0), trip.currency) };
+  }
+  /** New planned times for the stops still ahead, from the expected ones. */
+  const catchUpTimes = record => record.rows.filter(r => r.est !== null && r.est - r.start >= 5).map(r => ({ id: r.stop.id, time: formatTime(Math.ceil(r.est / 5) * 5) }));
+
+  const MONEY_WORDS = { yen: "JPY", euro: "EUR", euros: "EUR", dollar: "USD", dollars: "USD", won: "KRW", baht: "THB", ringgit: "MYR", rupiah: "IDR", pound: "GBP", pounds: "GBP", dong: "VND" };
+  const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  function readNumber(text, suffix) {
+    let s = text.replace(/[.,]+$/, "");
+    if (suffix) s = s.replace(",", ".");
+    else if (/^\d{1,3}([.,]\d{3})+$/.test(s)) s = s.replace(/[.,]/g, "");
+    else if (s.includes(".") && s.includes(",")) s = s.lastIndexOf(".") > s.lastIndexOf(",") ? s.replace(/,/g, "") : s.replace(/\./g, "").replace(",", ".");
+    else s = s.replace(",", ".");
+    return Number(s) * (!suffix ? 1 : /^j/i.test(suffix) ? 1e6 : 1000);
+  }
+  function findMoney(text, trip, anywhere) {
+    const marks = {};
+    for (const [code, [symbol]] of Object.entries(CURRENCIES)) { marks[symbol.trim().toLowerCase()] = code; marks[code.toLowerCase()] = code; }
+    Object.assign(marks, MONEY_WORDS);
+    const own = trip.currencySymbol.trim().toLowerCase();
+    // "$5" in Singapore means the dollars used there.
+    if (own.endsWith("$")) { marks.$ = trip.currency; marks.dollar = marks.dollars = trip.currency; }
+    if (own) marks[own] = trip.currency;
+    const M = "(" + Object.keys(marks).sort((a, b) => b.length - a.length).map(escapeRe).join("|") + ")", N = "(\\d[\\d.,]*)", S = "(k|rb|ribu|jt|juta)?", END = "(?=[\\s,;!?]|$)";
+    const hit = (re, n, s, m) => { const x = text.match(new RegExp(re, "i")); if (!x) return null; const amount = readNumber(x[n], x[s]); return amount > 0 && Number.isFinite(amount) ? { amount, currency: m ? marks[x[m].toLowerCase()] : trip.currency, index: x.index, length: x[0].length } : null; };
+    const marked = hit("(^|\\s)" + M + "\\s?" + N + S + END, 3, 4, 2) || hit("(^|\\s)" + N + S + "\\s?" + M + END, 2, 3, 4) || hit("(^|\\s)" + N + S.slice(0, -1) + END, 2, 3);
+    if (marked) return marked;
+    if (anywhere) return hit("(^|\\s)" + N + S + END, 2, 3);
+    if (/(?:^|\s)(?:platform|gate|room|line|bus|train|day|no\.?|number|terminal|exit|floor|level|track|seat|route|car|page|step|since|in|until|age|kamar|lantai|jalur|peron|nomor|hari|bis|kereta)\s+\d+$/i.test(text)) return null;
+    return hit("(\\S\\s)" + N + S + "$", 2, 3);
+  }
+  function inferExpenseCategory(text) {
+    const t = str(text).toLowerCase(), has = words => new RegExp("(^|[^a-z])(" + words + ")([^a-z]|$)").test(t);
+    if (has("beer|snacks?|water|tea|juice|onigiri|noodles?|udon|soba|nasi|mie|bakso|sate|soto|drinks?|ice cream|gelato|burger|pizza|curry|yakitori|jajan|minum|konbini|lawson|familymart|7-eleven|meal|brunch|supper|wine|cake")) return "Food & Drink";
+    if (has("grab|gojek|uber|fuel|petrol|bensin|parking|parkir|toll|tol|tram|suica|pasmo|icoca|kereta|ojek|taksi|boat")) return "Transit";
+    if (has("souvenirs?|oleh-oleh|gifts?|shirt|uniqlo|clothes|baju")) return "Shopping";
+    if (has("tickets?|tiket|entry|entrance|museum|tour|onsen|spa|massage|pijat|show|concert")) return "Activity";
+    const c = inferCategory(t);
+    return c === "Sightseeing" ? "Other" : c;
+  }
+  const plain = s => str(s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  function matchStop(text, rows) {
+    const q = plain(text);
+    if (!q) return null;
+    const fits = r => { const n = plain(r.stop.name), words = n.split(" "); return n === q || q.split(" ").every(w => words.some(x => x.startsWith(w))); };
+    return rows.find(r => r.arrived === null && fits(r)) || rows.find(fits) || null;
+  }
+  /** Reads one typed or spoken line: money makes an expense, "arrived" and "left" stamp a stop, everything else is a note. */
+  function parseLogLine(line, trip, record) {
+    let text = str(line).replace(/\s+/g, " ").trim(), minutes = null;
+    const CLOCK = "(\\d{1,2}:\\d{2}(?:\\s?[ap]m)?|\\d{1,2}(?:\\.\\d{2})?\\s?[ap]m)";
+    const time = text.match(new RegExp("^(?:at |jam )?" + CLOCK + "(?=[\\s,]|$)[\\s,]*", "i")) || text.match(/^jam (\d{1,2}\.\d{2})(?=\s|$)\s*/i) || text.match(new RegExp("\\s(?:at |jam |@ ?)?" + CLOCK + "$", "i"));
+    if (time && parseTime(time[1]) !== null) { minutes = parseTime(time[1]); text = (text.slice(0, time.index) + text.slice(time.index + time[0].length)).trim(); }
+    const note = { kind: "note", text, minutes };
+    const near = row => minutes === null ? null : Math.abs(minutes + 1440 - row.start) < Math.abs(minutes - row.start) ? minutes + 1440 : minutes;
+    const arrive = text.match(/^(?:arrived?|reached|got to|made it to|i'?m here|here|sampai|tiba|nyampe)(?:\s+(?:at|in|di|ke))?(?:\s+(.+))?$/i);
+    if (arrive) {
+      const row = arrive[1] ? matchStop(arrive[1], record.rows) : record.next || record.rows.find(r => r.arrived === null);
+      if (row) return { kind: "arrive", row, minutes: near(row), text };
+    }
+    const leave = text.match(/^(?:left|leaving|departed|checked out(?: of)?|berangkat|cabut)(?:\s+(?:from|dari))?(?:\s+(.+))?$/i);
+    if (leave) {
+      const row = leave[1] ? matchStop(leave[1], record.rows.filter(r => r.arrived !== null)) : record.current || record.last;
+      if (row && row.arrived !== null) return { kind: "leave", row, minutes: near(row), text };
+    }
+    if (minutes !== null && minutes < DAY_STARTS) note.minutes = minutes = minutes + 1440;
+    let rest = text, paidBy = trip.collaborators[0], spent = false;
+    const who = trip.collaborators.map(escapeRe).sort((a, b) => b.length - a.length).join("|"), named = n => trip.collaborators.find(p => p.toLowerCase() === n.toLowerCase());
+    for (const re of ["\\s(?:paid by|by|dibayar(?: oleh)?)\\s+(" + who + ")$", "^(" + who + ")\\s+(?:paid|bayar)(?: for)?\\s", "\\d\\S*(?:\\s\\S{1,7})?\\s(" + who + ")$"]) {
+      const m = rest.match(new RegExp(re, "i"));
+      if (!m) continue;
+      paidBy = named(m[1]);
+      spent = re[0] === "^";
+      rest = re.startsWith("\\d") ? rest.slice(0, rest.length - m[1].length).trim() : (rest.slice(0, m.index) + " " + rest.slice(m.index + m[0].length)).trim();
+      break;
+    }
+    const verb = rest.match(/^(?:i )?(?:spent|paid|bought|bayar|beli)\s+/i);
+    if (verb) rest = rest.slice(verb[0].length);
+    const money = findMoney(rest, trip, spent || Boolean(verb));
+    if (!money) return note;
+    const title = (rest.slice(0, money.index) + (money.index ? rest.slice(money.index, money.index + 1).replace(/\s/, "") : "") + " " + rest.slice(money.index + money.length)).replace(/\s+/g, " ").replace(/^\s*(?:for|on|at|untuk|buat|di)\s|\s(?:for|on|at|untuk|buat|di|cost|costs|was)\s*$/gi, "").replace(/^[\s,;:-]+|[\s,;:-]+$/g, "");
+    return { kind: "expense", title: title ? title[0].toUpperCase() + title.slice(1) : "Expense", amount: money.amount, currency: money.currency, category: inferExpenseCategory(title), paidBy, minutes, text };
+  }
+
   return {
-    CATEGORIES, EXPENSE_CATEGORIES, CURRENCIES, isIsoDate, addDays, daysBetween, localIso, formatDate, dateRangeLabel, tripStart, dayIso,
+    logDayIndex, dayRecord, catchUpTimes, parseLogLine, stampAt, CATEGORIES, EXPENSE_CATEGORIES, CURRENCIES, isIsoDate, addDays, daysBetween, localIso, formatDate, dateRangeLabel, tripStart, dayIso,
     parseTime, formatTime, formatDuration, normalizeTrip, normalizeTrips, normalizeStop, shareableTrip, hasCoords, haversineKm, travelMinutes,
     directionsUrl, dayRouteUrl, estimateLeg, daySchedule, dayTotals, retimeDay, optimizeOrder, clearLiveTransit, tripMoments, formatMoney, roundMoney,
     budgetSummary, settleUp, toCsv, toIcs, slim, canon, same, merge3, mergeTrips, firstMerge, inferCategory, findStartDate, parseItinerary
